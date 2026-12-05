@@ -49,6 +49,20 @@ for cost reasons — see `GraphBuilder.cs` remarks).
     Property or Field, not only a Method.
   - `REFERENCES` — per language: C# reads parameter/return/property/field
     `TypeSyntax`; VB reads `As` clauses (`As Foo` / `As New Foo()`).
+  - User-defined operators and conversions (including implicit ones) are
+    CALLS too. So are calls in event accessors/initializers and in a C# 12
+    primary constructor's `: Base(...)` call. VB `Declare` (P/Invoke)
+    statements are Method nodes.
+  - Implicit default constructors are Method nodes (`implicit: "true"`),
+    located at their type, so `new Foo()` lands on an in-solution node.
+  - Source-generated code (Razor, Regex, ...) is walked. Generated
+    types/members are nodes; ones only the generator wrote get
+    `generated: "true"`. CALLS/REFERENCES the generator wrote itself (Razor's
+    render-tree plumbing) are dropped. Code the user wrote in a
+    `.razor`/`.cshtml` file follows the `#line` mapping, so its edges point at
+    that file and line.
+  - Implicit base types (`System.Object`, `ValueType`, `Enum`,
+    `MulticastDelegate`) aren't INHERITS edges.
   - Late-bound VB calls (`Option Strict Off` on `Object`) and C# `dynamic`
     have no symbol and produce no edge.
   - Verified against `fixtures/CsFixture` and `fixtures/VbFixture`, plus a
@@ -129,8 +143,9 @@ using the shared `Neo4jConnection` and hosted over stdio via the
   initializers), with `callerKind` saying which.
 - `find_implementations` takes an interface *or* an interface member id; for
   a member it returns the implementing members.
-- `get_type_hierarchy` lists only a type's *direct* interfaces — ones
-  inherited from a base class aren't included.
+- `get_type_hierarchy` returns `interfaces` (declared on the type) and
+  `inheritedInterfaces` (through base classes or interface inheritance)
+  separately.
 - Line numbers: the graph stores them 0-based (Roslyn); the tools return
   them 1-based, per `parser.md`.
 
@@ -148,14 +163,15 @@ Per-language support tables live in `SUPPORT.md`; this list is the detail.
 - **CALLS edge cases dropped by design, not oversight:** calls *to* local
   functions, lambdas and delegate `Invoke` — there's no node to point at.
   Calls *inside* them count toward the enclosing member.
-- **Event accessors and event initializers:** calls inside custom
-  `add`/`remove` (VB `Custom Event`) bodies aren't captured yet.
-- **REFERENCES scope:** only fires when the referenced type is an
-  `INamedTypeSymbol` — arrays, generic type parameters, and `void` are
-  skipped, and generic type *arguments* aren't walked into separately
-  (`Task<Foo>` resolves to the open `Task<TResult>` node, not also to
-  `Foo`) — consistent with the "collapse to `OriginalDefinition`" identity
-  rule but worth knowing if a query expects otherwise.
+- **REFERENCES scope:** parameter, return, field, property and event types,
+  expanded through generic arguments and array element types
+  (`Task<Order>` references both `Task<TResult>` and `Order`). Locals,
+  casts, `typeof` and attributes aren't REFERENCES yet.
+- **Indexer access** (`list[0]`) isn't a CALLS edge: it binds as property
+  access, and property reads/writes aren't edges in general.
+- **External stubs are thin:** no CONTAINS between a stub type and its stub
+  members, and no INHERITS/IMPLEMENTS above a stub, so e.g. a Razor
+  component's inherited `IComponent` doesn't show up.
 - **Incremental re-indexing** — v1 is full re-index every run via `MERGE`
   (explicitly deferred in `parser.md`). A node/edge that no longer exists in
   source after a re-index is never deleted from the graph.

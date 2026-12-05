@@ -17,11 +17,17 @@ namespace RepoDNA.Indexer;
 /// already resolved all of that: real calls are IInvocationOperation, constructor
 /// calls are IObjectCreationOperation.
 ///
+/// User-defined operators (`a + b`) and conversions (`decimal d = money;`) are
+/// calls too: they run a method the solution declares. The operation tree resolves
+/// them to OperatorMethod; built-in operators have none and are skipped.
+///
 /// Not captured: late-bound VB calls and C# `dynamic` (no symbol — they bind as
 /// IDynamic*Operation), event raise/subscribe (event operations, not invocations),
 /// and compiler-inserted implicit calls (an unwritten `base()`, collection
 /// initializer `Add` calls) — `IsImplicit` filters those, since they have no call
-/// site in source to point at.
+/// site in source to point at. The one implicit operation kept is a user-defined
+/// conversion: it has no syntax of its own, but the converted expression is a
+/// real, written site.
 /// </summary>
 internal static class CallEdges
 {
@@ -42,24 +48,25 @@ internal static class CallEdges
         // (`= new Foo()`, `As New Foo()`).
         foreach (var operation in root.DescendantsAndSelf())
         {
-            if (operation.IsImplicit) continue;
+            if (operation.IsImplicit && operation is not IConversionOperation { OperatorMethod: not null }) continue;
 
             var callee = operation switch
             {
                 IInvocationOperation invocation => invocation.TargetMethod,
                 IObjectCreationOperation creation => creation.Constructor,
+                IBinaryOperation binary => binary.OperatorMethod,
+                IUnaryOperation unary => unary.OperatorMethod,
+                IConversionOperation conversion => conversion.OperatorMethod,
+                IIncrementOrDecrementOperation increment => increment.OperatorMethod,
+                ICompoundAssignmentOperation compound => compound.OperatorMethod,
                 _ => null,
             };
 
             var target = NormalizeCallee(callee);
             if (target is null) continue;
+            if (!GraphBuilder.TryGetUsageSite(operation.Syntax, repoRoot, registry, out var file, out var line)) continue;
 
-            edges.Add(new CodeUnitEdge(
-                "CALLS",
-                callerId,
-                registry.ResolveTargetId(target, "Method"),
-                GraphBuilder.RelativizePath(repoRoot, operation.Syntax.SyntaxTree.FilePath),
-                operation.Syntax.GetLocation().GetLineSpan().StartLinePosition.Line));
+            edges.Add(new CodeUnitEdge("CALLS", callerId, registry.ResolveTargetId(target, "Method"), file, line));
         }
     }
 

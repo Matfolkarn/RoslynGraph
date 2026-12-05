@@ -47,11 +47,15 @@ internal static class VisualBasicUsageEdges
             }
         }
 
-        // Only Functions have a return As clause; Subs and constructors don't.
-        if (header is MethodStatementSyntax { AsClause: { } returnClause })
+        // Only Functions (ordinary or `Declare Function`) have a return As clause;
+        // Subs and constructors don't.
+        var returnClause = header switch
         {
-            CollectTypeReference(TypeOf(returnClause), methodId, semanticModel, repoRoot, registry, edges);
-        }
+            MethodStatementSyntax m => m.AsClause,
+            DeclareStatementSyntax d => d.AsClause,
+            _ => null,
+        };
+        CollectTypeReference(TypeOf(returnClause), methodId, semanticModel, repoRoot, registry, edges);
     }
 
     public static void CollectForProperty(
@@ -77,6 +81,26 @@ internal static class VisualBasicUsageEdges
             foreach (var accessor in block.Accessors)
             {
                 CallEdges.Collect(accessor, propertyId, semanticModel, repoRoot, registry, edges);
+            }
+        }
+    }
+
+    public static void CollectForEvent(
+        IEventSymbol evt, string eventId, Compilation compilation, string repoRoot,
+        NodeRegistry registry, List<CodeUnitEdge> edges)
+    {
+        var syntaxRef = evt.DeclaringSyntaxReferences.FirstOrDefault();
+        if (syntaxRef?.GetSyntax() is not EventStatementSyntax statement) return;
+
+        var semanticModel = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
+        CollectTypeReference(TypeOf(statement.AsClause), eventId, semanticModel, repoRoot, registry, edges);
+
+        // `Custom Event`: AddHandler/RemoveHandler/RaiseEvent bodies live in the parent block.
+        if (statement.Parent is EventBlockSyntax block)
+        {
+            foreach (var accessor in block.Accessors)
+            {
+                CallEdges.Collect(accessor, eventId, semanticModel, repoRoot, registry, edges);
             }
         }
     }
@@ -134,13 +158,6 @@ internal static class VisualBasicUsageEdges
         // GetSymbolInfo still binds it to the type.
         var type = semanticModel.GetTypeInfo(typeSyntax).Type
             ?? semanticModel.GetSymbolInfo(typeSyntax).Symbol as ITypeSymbol;
-        if (type is not INamedTypeSymbol { SpecialType: not SpecialType.System_Void } namedType) return;
-
-        edges.Add(new CodeUnitEdge(
-            "REFERENCES",
-            ownerId,
-            registry.ResolveTargetId(namedType, "Type"),
-            GraphBuilder.RelativizePath(repoRoot, typeSyntax.SyntaxTree.FilePath),
-            typeSyntax.GetLocation().GetLineSpan().StartLinePosition.Line));
+        ReferenceEdges.Add(type, typeSyntax, ownerId, repoRoot, registry, edges);
     }
 }

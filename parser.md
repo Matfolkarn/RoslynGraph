@@ -59,6 +59,10 @@ Property  MyApp.Services.OrderService.Total
 Field     MyApp.Services.OrderService._logger
 ```
 
+Explicit interface implementations include the interface, so they can't
+collide with a same-signature public member on the same type:
+`MyApp.Services.OrderService.MyApp.Services.ISaver.Save(MyApp.Order)`.
+
 **Partial types/methods**: `symbol.DeclaringSyntaxReferences` may have more
 than one entry. Use the *symbol* as the source of truth for node identity
 and members (`INamedTypeSymbol.GetMembers()`), not "descendants of the one

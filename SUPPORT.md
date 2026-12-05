@@ -24,12 +24,13 @@ code path for both languages. Anything that has to read code inside a method
 | Partial types across files | ✅ | One node; locations in `locationFiles`/`locationStartLines`/`locationEndLines` |
 | Line ranges cover the whole declaration | ✅ | Stored 0-based, returned 1-based by the MCP tools. VB uses the full `Class ... End Class` block, not just the header line |
 | Generic instantiations | ✅ | Collapse to the open definition (`List<int>` → `List<T>`) |
-| `CONTAINS`, `INHERITS`, `IMPLEMENTS`, `OVERRIDES` | ✅ | Type → interface `IMPLEMENTS`; member-level is the next row |
+| `CONTAINS`, `INHERITS`, `IMPLEMENTS`, `OVERRIDES` | ✅ | Type → interface `IMPLEMENTS`; member-level is the next row. Implicit bases (`Object`, `ValueType`, `Enum`) aren't edges |
 | Member → the interface member it implements | ✅ | `IMPLEMENTS` from a method/property/event to the interface member. Covers explicit implementations, implementations with a different name, and inherited ones |
 | Property accessors, local functions, lambdas as nodes | ❌ | Not nodes, but calls inside them count toward the enclosing property or method |
-| Compiler-generated members (default ctors, record members) | ❌ | Not nodes. A call to an implicit default constructor of your own class points at an `external: true` stub |
-| Explicit interface implementations get their own ID | ❌ | `void IRepo.Save(Order)` gets the same ID as a public `Save(Order)`, so a class with both collapses them into one node |
-| Source-generated code (Razor, Regex, etc.) | ❌ | Generated files aren't walked. Edges into them dangle: 8 of them in eShopOnWeb, all into Blazor components |
+| Implicit default constructors | ✅ | Method nodes tagged `implicit: "true"`, located at their type |
+| Other compiler-generated members (record `Equals`, etc.) | ❌ | Not nodes |
+| Explicit interface implementations get their own ID | ✅ | The ID includes the interface: `DualSaver.CsFixture.ISaver.Save(Order)` |
+| Source-generated code (Razor, Regex, etc.) | ✅ | Generated types/members are nodes; ones only the generator wrote get `generated: "true"`. The generator's own calls (Razor render plumbing) are dropped. Code you wrote in a `.razor`/`.cshtml` file points at that file and line |
 | Event wiring as edges | ❌ | Subscribing/raising produces no edge |
 | Mixed C#/VB solutions | — | Out of scope — see below |
 | Incremental re-index | ❌ | Full re-index every run; deleted code is never removed from the graph |
@@ -60,12 +61,14 @@ or all VB. For the record, mixing them breaks in two ways:
 | Calls inside lambdas / local functions | ✅ | Count toward the enclosing method |
 | Calls *to* local functions, delegate invocations | ❌ | No node to point at |
 | Calls in property getters/setters, expression bodies, property/field initializers | ✅ | Attributed to the property or field |
-| Calls in custom event `add`/`remove` | ❌ | |
-| Primary constructors (C# 12) | ⚠️ | Untested; the `base(...)` call is probably missed |
-| Indexers, user-defined operators, implicit conversions | ❌ | The operation tree resolves them, but as property/operator operations, not calls — easy to add |
+| Calls in event `add`/`remove` and event initializers | ✅ | Attributed to the event |
+| Primary constructors (C# 12) | ✅ | The `: Base(...)` call and parameter types. The node's lines are the parameter list |
+| User-defined operators and conversions | ✅ | Including implicit conversions (`decimal d = money;`) |
+| Indexer access (`list[0]`) | ❌ | Binds as property access, and property access isn't an edge |
 | Implicit calls (`foreach`, `using`, `await`) | ❌ | |
 | `REFERENCES` from parameter, return, field and property types | ✅ | |
-| `REFERENCES` from generic args, arrays, locals, casts, `typeof`, attributes | ❌ | `Task<Foo>` references `Task<TResult>` only |
+| `REFERENCES` through generic arguments and arrays | ✅ | `Task<Order>` references both `Task<TResult>` and `Order` |
+| `REFERENCES` from locals, casts, `typeof`, attributes | ❌ | |
 
 Verified against `fixtures/CsFixture`.
 
@@ -84,12 +87,13 @@ Verified against `fixtures/CsFixture`.
 | Late-bound calls (`Option Strict Off`) | ❌ | Unfixable — resolved at runtime, so there's no symbol |
 | `Handles` / `AddHandler` / `RaiseEvent` | ❌ | |
 | Calls in property `Get`/`Set`, property/field initializers (incl. `As New`) | ✅ | Attributed to the property or field |
-| Calls in `Custom Event` accessors | ❌ | |
-| User-defined operators | ❌ | Easy to add — the operation tree already resolves them |
-| `Declare` (P/Invoke) | ❌ | Not even nodes |
+| Calls in `Custom Event` accessors | ✅ | Attributed to the event |
+| User-defined operators and conversions | ✅ | Including `Widening Operator CType` |
+| `Declare` (P/Invoke) | ✅ | Method nodes with parameter/return REFERENCES |
 | `My.*` namespace | ❌ | The workspace fails to compile the built-in `My` code in every VB project, even single-language ones. Code that uses `My.*` loses its edges |
 | `REFERENCES` from `As` clauses (params, return, field, property) | ✅ | Includes `As New Foo()` |
-| `REFERENCES` from generic args, implicit types | ❌ | No `As` clause means no type mention |
+| `REFERENCES` through generic arguments and arrays | ✅ | `As List(Of Trick)` references `List(Of T)` and `Trick` |
+| `REFERENCES` from implicit types | ❌ | No `As` clause means no type mention |
 
 Verified against `fixtures/VbFixture`.
 

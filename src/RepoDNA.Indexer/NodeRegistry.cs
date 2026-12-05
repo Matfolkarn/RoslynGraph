@@ -12,6 +12,7 @@ namespace RepoDNA.Indexer;
 internal sealed class NodeRegistry
 {
     private readonly Dictionary<string, CodeUnitNode> _byId = new();
+    private readonly HashSet<SyntaxTree> _generatedTrees = new();
     private readonly SymbolDisplayFormat _idFormat;
 
     public NodeRegistry(SymbolDisplayFormat idFormat) => _idFormat = idFormat;
@@ -19,6 +20,11 @@ internal sealed class NodeRegistry
     public IReadOnlyCollection<CodeUnitNode> Nodes => _byId.Values;
 
     public void Add(CodeUnitNode node) => _byId[node.Id] = node;
+
+    /// <summary>Records a tree as source-generator output (Razor, Regex, ...).</summary>
+    public void MarkGenerated(SyntaxTree tree) => _generatedTrees.Add(tree);
+
+    public bool IsGenerated(SyntaxTree? tree) => tree is not null && _generatedTrees.Contains(tree);
 
     /// <summary>
     /// Returns the id an edge should target for <paramref name="symbol"/>. If the

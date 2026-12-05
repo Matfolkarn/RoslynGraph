@@ -9,9 +9,10 @@ namespace RepoDNA.Indexer;
 /// that holds code or type mentions; call resolution is shared with VB in
 /// <see cref="CallEdges"/>.
 ///
-/// CALLS are attributed to the member whose code contains them: a method, or a
-/// property (getter/setter bodies, expression body, `= ...` initializer), or a
-/// field (`= ...` initializer).
+/// CALLS are attributed to the member whose code contains them: a method
+/// (including a primary constructor's `: Base(...)` call), a property
+/// (getter/setter bodies, expression body, `= ...` initializer), an event
+/// (`add`/`remove` bodies, `= ...` initializer), or a field (`= ...` initializer).
 ///
 /// Takes a Compilation rather than a pre-fetched SemanticModel: a member's
 /// declaring syntax reference can belong to a different file than whichever
@@ -28,9 +29,21 @@ internal static class CSharpUsageEdges
     {
         var syntaxRef = method.DeclaringSyntaxReferences.FirstOrDefault();
         if (syntaxRef is null) return;
-        if (syntaxRef.GetSyntax() is not BaseMethodDeclarationSyntax methodSyntax) return;
 
         var semanticModel = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
+
+        // C# 12 primary constructor (`class Clerk(string name) : Person(name)`): its
+        // declaring syntax is the type declaration. Parameters are on the type, and
+        // the base constructor call is the `Person(...)` entry in the base list.
+        if (syntaxRef.GetSyntax() is TypeDeclarationSyntax { ParameterList: { } primaryParameters } typeDecl)
+        {
+            CollectParameterReferences(primaryParameters, methodId, semanticModel, repoRoot, registry, edges);
+            var baseCall = typeDecl.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault();
+            CallEdges.Collect(baseCall, methodId, semanticModel, repoRoot, registry, edges);
+            return;
+        }
+
+        if (syntaxRef.GetSyntax() is not BaseMethodDeclarationSyntax methodSyntax) return;
 
         // The whole declaration, not just Body: also covers expression bodies and a
         // constructor's `: base(...)`/`: this(...)` initializer.
@@ -76,6 +89,34 @@ internal static class CSharpUsageEdges
         }
     }
 
+    public static void CollectForEvent(
+        IEventSymbol evt, string eventId, Compilation compilation, string repoRoot,
+        NodeRegistry registry, List<CodeUnitEdge> edges)
+    {
+        var syntaxRef = evt.DeclaringSyntaxReferences.FirstOrDefault();
+        if (syntaxRef is null) return;
+        var semanticModel = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
+
+        switch (syntaxRef.GetSyntax())
+        {
+            // `event EventHandler Changed { add { ... } remove { ... } }`
+            case EventDeclarationSyntax declaration:
+                CollectTypeReference(declaration.Type, eventId, semanticModel, repoRoot, registry, edges);
+                foreach (var accessor in declaration.AccessorList?.Accessors ?? default)
+                {
+                    CallEdges.Collect(accessor.Body, eventId, semanticModel, repoRoot, registry, edges);
+                    CallEdges.Collect(accessor.ExpressionBody?.Expression, eventId, semanticModel, repoRoot, registry, edges);
+                }
+                break;
+
+            // Field-like `event EventHandler? Saved = MakeHandler();` — declared per declarator, like a field.
+            case VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax variableDecl } declarator:
+                CollectTypeReference(variableDecl.Type, eventId, semanticModel, repoRoot, registry, edges);
+                CallEdges.Collect(declarator.Initializer?.Value, eventId, semanticModel, repoRoot, registry, edges);
+                break;
+        }
+    }
+
     public static void CollectForField(
         IFieldSymbol field, string fieldId, Compilation compilation, string repoRoot,
         NodeRegistry registry, List<CodeUnitEdge> edges)
@@ -115,13 +156,6 @@ internal static class CSharpUsageEdges
         if (typeSyntax is null) return;
 
         var type = semanticModel.GetTypeInfo(typeSyntax).Type;
-        if (type is not INamedTypeSymbol { SpecialType: not SpecialType.System_Void } namedType) return;
-
-        edges.Add(new CodeUnitEdge(
-            "REFERENCES",
-            ownerId,
-            registry.ResolveTargetId(namedType, "Type"),
-            GraphBuilder.RelativizePath(repoRoot, typeSyntax.SyntaxTree.FilePath),
-            typeSyntax.GetLocation().GetLineSpan().StartLinePosition.Line));
+        ReferenceEdges.Add(type, typeSyntax, ownerId, repoRoot, registry, edges);
     }
 }

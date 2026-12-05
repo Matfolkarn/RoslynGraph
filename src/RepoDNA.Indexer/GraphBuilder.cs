@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using RepoDNA.Shared;
+using CS = Microsoft.CodeAnalysis.CSharp.Syntax;
 using VB = Microsoft.CodeAnalysis.VisualBasic.Syntax;
 
 namespace RepoDNA.Indexer;
@@ -29,7 +30,12 @@ internal static class GraphBuilder
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
         typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
         genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
-        memberOptions: SymbolDisplayMemberOptions.IncludeContainingType | SymbolDisplayMemberOptions.IncludeParameters,
+        // IncludeExplicitInterface: `void ISaver.Save(Order)` and a public
+        // `Save(Order)` on the same class are different members and need different
+        // ids — without it both render as `DualSaver.Save(Order)` and collapse.
+        memberOptions: SymbolDisplayMemberOptions.IncludeContainingType
+            | SymbolDisplayMemberOptions.IncludeParameters
+            | SymbolDisplayMemberOptions.IncludeExplicitInterface,
         parameterOptions: SymbolDisplayParameterOptions.IncludeType,
         miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes);
 
@@ -42,6 +48,7 @@ internal static class GraphBuilder
         MethodKind.Conversion,
         MethodKind.UserDefinedOperator,
         MethodKind.ExplicitInterfaceImplementation,
+        MethodKind.DeclareMethod, // VB `Declare Function ... Lib "x"` (P/Invoke)
     ];
 
     private static readonly Dictionary<string, string> EmptyExtras = new();
@@ -65,12 +72,21 @@ internal static class GraphBuilder
             var language = project.Language == LanguageNames.CSharp ? "csharp" : "vbnet";
             var seenTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
 
-            foreach (var document in project.Documents)
+            // Hand-written documents, then source-generator output (Razor components,
+            // Regex/LoggerMessage generators, ...). The compilation already contains
+            // the generated trees, so symbols in them resolve and edges point at
+            // them; without walking them too, those edges dangle.
+            var generatedDocuments = (await project.GetSourceGeneratedDocumentsAsync()).ToList();
+            foreach (var generated in generatedDocuments)
             {
-                if (document.SourceCodeKind != SourceCodeKind.Regular) continue;
+                if (await generated.GetSyntaxTreeAsync() is { } generatedTree) registry.MarkGenerated(generatedTree);
+            }
 
+            foreach (var document in project.Documents.Where(d => d.SourceCodeKind == SourceCodeKind.Regular)
+                         .Concat<Document>(generatedDocuments))
+            {
                 var tree = await document.GetSyntaxTreeAsync();
-                if (tree is null) continue;
+                if (tree is null || !compilation.ContainsSyntaxTree(tree)) continue;
 
                 var semanticModel = compilation.GetSemanticModel(tree);
                 var root = await tree.GetRootAsync();
@@ -157,7 +173,10 @@ internal static class GraphBuilder
             : projectId;
         edges.Add(new CodeUnitEdge("CONTAINS", containerId, typeId));
 
-        if (typeSymbol.BaseType is { SpecialType: not SpecialType.System_Object } baseType)
+        // Implicit bases (every class/struct/enum/delegate has one) carry no
+        // information, so they're not edges — same reasoning as System.Object.
+        if (typeSymbol.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType
+                or SpecialType.System_Enum or SpecialType.System_MulticastDelegate) } baseType)
         {
             edges.Add(new CodeUnitEdge("INHERITS", typeId, registry.ResolveTargetId(baseType, "Type")));
         }
@@ -169,12 +188,22 @@ internal static class GraphBuilder
 
         foreach (var member in typeSymbol.GetMembers())
         {
-            if (member.IsImplicitlyDeclared) continue;
+            if (member.IsImplicitlyDeclared && !IsImplicitDefaultConstructor(member)) continue;
             ProcessMember(member, typeId, language, projectLanguage, compilation, repoRoot, registry, edges);
         }
 
         EmitMemberImplementsEdges(typeSymbol, registry, edges);
     }
+
+    /// <summary>
+    /// The compiler-generated `new Foo()` constructor of a class with no declared
+    /// constructor. Unlike other generated members (record Equals, etc.) it's the
+    /// target of real, written call sites — `new Foo()`, a derived `: base()` — so
+    /// it gets a node; otherwise those CALLS land on an `external` stub for what is
+    /// in-solution code.
+    /// </summary>
+    private static bool IsImplicitDefaultConstructor(ISymbol member) =>
+        member is IMethodSymbol { MethodKind: MethodKind.Constructor, IsStatic: false, Parameters.Length: 0 };
 
     /// <summary>
     /// Member-level IMPLEMENTS: method/property/event → the interface member it
@@ -290,6 +319,16 @@ internal static class GraphBuilder
             {
                 var eventId = BuildAndRegister(evt, "Event", language, repoRoot, EmptyExtras, registry);
                 edges.Add(new CodeUnitEdge("CONTAINS", typeId, eventId));
+
+                if (projectLanguage == LanguageNames.CSharp)
+                {
+                    CSharpUsageEdges.CollectForEvent(evt, eventId, compilation, repoRoot, registry, edges);
+                }
+                else if (projectLanguage == LanguageNames.VisualBasic)
+                {
+                    VisualBasicUsageEdges.CollectForEvent(evt, eventId, compilation, repoRoot, registry, edges);
+                }
+
                 break;
             }
         }
@@ -321,6 +360,7 @@ internal static class GraphBuilder
     private static Dictionary<string, string> BuildMethodExtras(IMethodSymbol method)
     {
         var extra = new Dictionary<string, string> { ["methodKind"] = method.MethodKind.ToString() };
+        if (method.IsImplicitlyDeclared) extra["implicit"] = "true"; // generated, no syntax of its own
         var returnType = TryFormatType(method.ReturnType);
         if (returnType is not null) extra["returnType"] = returnType;
         return extra;
@@ -341,18 +381,25 @@ internal static class GraphBuilder
         ISymbol symbol, string kind, string language, string repoRoot,
         IReadOnlyDictionary<string, string> extra, NodeRegistry registry)
     {
-        var node = BuildMemberNode(symbol, kind, language, repoRoot, extra);
+        var node = BuildMemberNode(symbol, kind, language, repoRoot, extra, registry);
         registry.Add(node);
         return node.Id;
     }
 
     private static CodeUnitNode BuildMemberNode(
-        ISymbol symbol, string kind, string language, string repoRoot, IReadOnlyDictionary<string, string> extra)
+        ISymbol symbol, string kind, string language, string repoRoot, IReadOnlyDictionary<string, string> extra,
+        NodeRegistry registry)
     {
         var locations = symbol.DeclaringSyntaxReferences
-            .Select(r => FullDeclaration(r.GetSyntax()).GetLocation())
+            .Select(r => DeclarationExtent(symbol, r.GetSyntax()).GetLocation())
             .Where(l => l.IsInSource)
             .ToList();
+
+        // Implicit members have no syntax; Roslyn locates them at their type's name.
+        if (locations.Count == 0)
+        {
+            locations = symbol.Locations.Where(l => l.IsInSource).ToList();
+        }
 
         string? file = null;
         int? start = null;
@@ -361,8 +408,8 @@ internal static class GraphBuilder
 
         if (locations.Count == 1)
         {
-            var span = locations[0].GetLineSpan();
-            file = RelativizePath(repoRoot, locations[0].SourceTree?.FilePath);
+            var span = UserFacingSpan(locations[0]);
+            file = RelativizePath(repoRoot, span.Path);
             start = span.StartLinePosition.Line;
             end = span.EndLinePosition.Line;
         }
@@ -370,12 +417,20 @@ internal static class GraphBuilder
         {
             locationList = locations.Select(l =>
             {
-                var span = l.GetLineSpan();
+                var span = UserFacingSpan(l);
                 return new CodeLocation(
-                    RelativizePath(repoRoot, l.SourceTree?.FilePath),
+                    RelativizePath(repoRoot, span.Path),
                     span.StartLinePosition.Line,
                     span.EndLinePosition.Line);
             }).ToList();
+        }
+
+        // Purely generator-written (a Razor component's class, its BuildRenderTree):
+        // flag it so queries can tell it apart. A method from a Razor `@code` block
+        // maps back to the .razor file, so it counts as user-written and isn't flagged.
+        if (locations.Count > 0 && locations.All(l => IsGeneratorPlumbing(l, registry)))
+        {
+            extra = new Dictionary<string, string>(extra) { ["generated"] = "true" };
         }
 
         return new CodeUnitNode
@@ -394,14 +449,17 @@ internal static class GraphBuilder
     }
 
     /// <summary>
-    /// The syntax spanning a declaration's whole extent. C# declaring syntax already
-    /// does; VB's is only the header statement (`Class Foo`, `Sub Bar()`), one line
+    /// The syntax spanning a declaration's whole extent. C# declaring syntax mostly
+    /// already does (primary constructors aside); VB's is only the header statement (`Class Foo`, `Sub Bar()`), one line
     /// long, so startLine/endLine would both be the header. The full extent is the
     /// enclosing block (`Class ... End Class`). Abstract/interface/auto members have
     /// no block and stay as their single header line, which is their full extent.
     /// </summary>
-    private static SyntaxNode FullDeclaration(SyntaxNode syntax) => syntax switch
+    private static SyntaxNode DeclarationExtent(ISymbol symbol, SyntaxNode syntax) => syntax switch
     {
+        // A C# primary constructor's declaring syntax is its whole type; its own
+        // extent is just the `(string name, ...)` parameter list on the header.
+        CS.TypeDeclarationSyntax { ParameterList: { } parameters } when symbol is IMethodSymbol => parameters,
         VB.TypeStatementSyntax { Parent: VB.TypeBlockSyntax block } => block,
         VB.EnumStatementSyntax { Parent: VB.EnumBlockSyntax block } => block,
         // Property/event statements derive from MethodBaseSyntax, but their blocks
@@ -411,6 +469,48 @@ internal static class GraphBuilder
         VB.MethodBaseSyntax { Parent: VB.MethodBlockBaseSyntax block } => block,
         _ => syntax,
     };
+
+    /// <summary>
+    /// Where a location points for a person reading the code: through a `#line`
+    /// mapping if there is one (generated Razor code maps the parts the user wrote
+    /// back to the .razor/.cshtml file), otherwise the file itself.
+    /// </summary>
+    private static FileLinePositionSpan UserFacingSpan(Location location)
+    {
+        var mapped = location.GetMappedLineSpan();
+        return mapped.HasMappedPath ? mapped : location.GetLineSpan();
+    }
+
+    /// <summary>
+    /// In a source-generated file and not mapped back to user source — code the
+    /// generator wrote, like Razor's `__builder.OpenElement(...)` render calls.
+    /// </summary>
+    private static bool IsGeneratorPlumbing(Location location, NodeRegistry registry) =>
+        registry.IsGenerated(location.SourceTree) && !location.GetMappedLineSpan().HasMappedPath;
+
+    /// <summary>
+    /// File/line for a CALLS or REFERENCES edge at <paramref name="site"/>, or false
+    /// when the site is generator plumbing: those edges are dropped, since nobody
+    /// wrote that call and it would swamp the real ones (Razor's render-tree calls
+    /// alone doubled eShopOnWeb's CALLS). Sites the user wrote inside a .razor/.cshtml
+    /// file report that file and line.
+    /// </summary>
+    internal static bool TryGetUsageSite(
+        SyntaxNode site, string repoRoot, NodeRegistry registry, out string file, out int line)
+    {
+        var location = site.GetLocation();
+        if (IsGeneratorPlumbing(location, registry))
+        {
+            file = string.Empty;
+            line = 0;
+            return false;
+        }
+
+        var span = UserFacingSpan(location);
+        file = RelativizePath(repoRoot, span.Path);
+        line = span.StartLinePosition.Line;
+        return true;
+    }
 
     internal static string RelativizePath(string repoRoot, string? absolutePath) =>
         string.IsNullOrEmpty(absolutePath) ? string.Empty : Path.GetRelativePath(repoRoot, absolutePath).Replace('\\', '/');

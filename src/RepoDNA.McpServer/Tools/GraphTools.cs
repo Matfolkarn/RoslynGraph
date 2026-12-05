@@ -106,7 +106,7 @@ public sealed class GraphTools(IDriver driver)
     }
 
     [McpServerTool(Name = "get_type_hierarchy")]
-    [Description("Get the base types, directly implemented interfaces, and direct subtypes of a type.")]
+    [Description("Get a type's base types, the interfaces it declares directly, the interfaces it gets indirectly (through base classes or interface inheritance), and its direct subtypes.")]
     public async Task<TypeHierarchyResult> GetTypeHierarchy(
         [Description("The id of the type, as returned by search_symbol, e.g. 'MyApp.Services.OrderService'.")] string typeId)
     {
@@ -143,7 +143,22 @@ public sealed class GraphTools(IDriver driver)
                 new { typeId });
             var interfaces = (await interfacesCursor.ToListAsync()).Select(ToSymbolResult).ToList();
 
-            return new TypeHierarchyResult(ancestors, interfaces, descendants);
+            // Through a base class (`INHERITS*0..` then IMPLEMENTS) and/or interface
+            // inheritance (trailing `IMPLEMENTS*0..`: an interface's IMPLEMENTS edges
+            // are its base interfaces). Paths only ever leave Type nodes, so
+            // member-level IMPLEMENTS edges can't leak in.
+            var inheritedCursor = await tx.RunAsync(
+                """
+                MATCH (t:CodeUnit {id: $typeId})-[:INHERITS*0..]->(:Type)-[:IMPLEMENTS]->(:Type)-[:IMPLEMENTS*0..]->(iface:Type)
+                WHERE NOT (t)-[:IMPLEMENTS]->(iface)
+                RETURN DISTINCT iface.id AS id, iface.name AS name, iface.kind AS kind,
+                       iface.file AS file, iface.startLine AS startLine, iface.endLine AS endLine,
+                       coalesce(iface.external, false) AS external
+                """,
+                new { typeId });
+            var inheritedInterfaces = (await inheritedCursor.ToListAsync()).Select(ToSymbolResult).ToList();
+
+            return new TypeHierarchyResult(ancestors, interfaces, inheritedInterfaces, descendants);
         });
     }
 
@@ -178,4 +193,5 @@ public sealed record CallSiteResult(
 public sealed record TypeHierarchyResult(
     IReadOnlyList<SymbolResult> Ancestors,
     IReadOnlyList<SymbolResult> Interfaces,
+    IReadOnlyList<SymbolResult> InheritedInterfaces,
     IReadOnlyList<SymbolResult> Descendants);
