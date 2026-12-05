@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Test fixture for the indexer's VB.NET CALLS/REFERENCES edges. Not part of
+       RepoDNA.sln; index it directly by passing fixtures/VbFixture/VbFixture.sln to the indexer -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>VbFixture</RootNamespace>
+    <OptionStrict>On</OptionStrict>
+  </PropertyGroup>
+
+</Project>

@@ -8,6 +8,10 @@ namespace RepoDNA.McpServer.Tools;
 /// Thin, read-only query tools over the `:CodeUnit` graph described in
 /// `parser.md`. Each tool is a single bounded Cypher query — no arbitrary
 /// Cypher is ever accepted from the caller (see DESIGN.md, MCP layer).
+///
+/// Line numbers: the graph stores them 0-based (Roslyn's convention); every
+/// result converts to 1-based on the way out (<see cref="ToOneBased"/>), per
+/// parser.md, so an agent or editor can open the line as-is.
 /// </summary>
 [McpServerToolType]
 public sealed class GraphTools(IDriver driver)
@@ -16,7 +20,7 @@ public sealed class GraphTools(IDriver driver)
     private const int MaxLimit = 100;
 
     [McpServerTool(Name = "search_symbol")]
-    [Description("Find CodeUnit nodes (types, methods, properties, fields, events) by name substring, optionally filtered by kind.")]
+    [Description("Find CodeUnit nodes (types, methods, properties, fields, events) by name substring, optionally filtered by kind. Returns file and 1-based start/end lines; external (library) symbols have none.")]
     public async Task<IReadOnlyList<SymbolResult>> SearchSymbol(
         [Description("Substring to match against the symbol's simple name, case-insensitive.")] string query,
         [Description("Optional exact kind filter: Project, Type, Method, Property, Field, Event.")] string? kind = null,
@@ -46,7 +50,7 @@ public sealed class GraphTools(IDriver driver)
     }
 
     [McpServerTool(Name = "find_callers")]
-    [Description("Find methods that call the given method, with the file/line of each call site.")]
+    [Description("Find code that calls the given method, with the file/line (1-based) of each call site. Callers are usually methods, but can also be properties (calls in a getter/setter or initializer) or fields (calls in an initializer); callerKind says which.")]
     public async Task<IReadOnlyList<CallSiteResult>> FindCallers(
         [Description("The id of the target method, as returned by search_symbol, e.g. 'MyApp.Services.OrderService.PlaceOrder(int, string)'.")] string methodId,
         [Description("Maximum results to return (capped at 100).")] int limit = DefaultLimit)
@@ -71,14 +75,14 @@ public sealed class GraphTools(IDriver driver)
                 r["callerName"].As<string>(),
                 r["callerKind"].As<string>(),
                 r["file"].As<string?>(),
-                r["startLine"].As<int?>())).ToList();
+                ToOneBased(r["startLine"].As<int?>()))).ToList();
         });
     }
 
     [McpServerTool(Name = "find_implementations")]
-    [Description("Find types that directly implement the given interface.")]
+    [Description("Find what implements an interface or an interface member. Pass an interface id to get the types that directly implement it, or an interface method/property/event id to get the members that implement it (including explicit implementations and ones inherited from a base class).")]
     public async Task<IReadOnlyList<SymbolResult>> FindImplementations(
-        [Description("The id of the interface, as returned by search_symbol, e.g. 'MyApp.Services.IOrderService'.")] string interfaceId,
+        [Description("The id of the interface or interface member, as returned by search_symbol, e.g. 'MyApp.Services.IOrderService' or 'MyApp.Services.IOrderService.PlaceOrder(int, string)'.")] string interfaceId,
         [Description("Maximum results to return (capped at 100).")] int limit = DefaultLimit)
     {
         var effectiveLimit = Math.Clamp(limit, 1, MaxLimit);
@@ -143,13 +147,15 @@ public sealed class GraphTools(IDriver driver)
         });
     }
 
+    private static int? ToOneBased(int? zeroBasedLine) => zeroBasedLine + 1;
+
     private static SymbolResult ToSymbolResult(IRecord r) => new(
         r["id"].As<string>(),
         r["name"].As<string>(),
         r["kind"].As<string>(),
         r["file"].As<string?>(),
-        r["startLine"].As<int?>(),
-        r["endLine"].As<int?>(),
+        ToOneBased(r["startLine"].As<int?>()),
+        ToOneBased(r["endLine"].As<int?>()),
         r["external"].As<bool>());
 }
 

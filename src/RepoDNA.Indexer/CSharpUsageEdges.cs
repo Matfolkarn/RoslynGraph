@@ -5,8 +5,13 @@ using RepoDNA.Shared;
 namespace RepoDNA.Indexer;
 
 /// <summary>
-/// CALLS and REFERENCES edges (parser.md): usage-site syntax resolved via
-/// SemanticModel.GetSymbolInfo/GetTypeInfo. C#-only — see GraphBuilder remarks.
+/// C# CALLS and REFERENCES edges (parser.md). This class only locates the C# syntax
+/// that holds code or type mentions; call resolution is shared with VB in
+/// <see cref="CallEdges"/>.
+///
+/// CALLS are attributed to the member whose code contains them: a method, or a
+/// property (getter/setter bodies, expression body, `= ...` initializer), or a
+/// field (`= ...` initializer).
 ///
 /// Takes a Compilation rather than a pre-fetched SemanticModel: a member's
 /// declaring syntax reference can belong to a different file than whichever
@@ -27,7 +32,9 @@ internal static class CSharpUsageEdges
 
         var semanticModel = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
 
-        CollectCallSites(methodSyntax, methodId, semanticModel, repoRoot, registry, edges);
+        // The whole declaration, not just Body: also covers expression bodies and a
+        // constructor's `: base(...)`/`: this(...)` initializer.
+        CallEdges.Collect(methodSyntax, methodId, semanticModel, repoRoot, registry, edges);
         CollectParameterReferences(methodSyntax.ParameterList, methodId, semanticModel, repoRoot, registry, edges);
 
         if (methodSyntax is MethodDeclarationSyntax { ReturnType: var returnTypeSyntax })
@@ -45,49 +52,45 @@ internal static class CSharpUsageEdges
 
         var semanticModel = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
         CollectTypeReference(syntax.Type, propertyId, semanticModel, repoRoot, registry, edges);
+
+        // `int X => Compute();` / `this[int i] => Lookup(i);`
+        var expressionBody = syntax switch
+        {
+            PropertyDeclarationSyntax p => p.ExpressionBody,
+            IndexerDeclarationSyntax i => i.ExpressionBody,
+            _ => null,
+        };
+        CallEdges.Collect(expressionBody?.Expression, propertyId, semanticModel, repoRoot, registry, edges);
+
+        // `List<int> Items { get; } = new();`
+        if (syntax is PropertyDeclarationSyntax { Initializer: { } initializer })
+        {
+            CallEdges.Collect(initializer.Value, propertyId, semanticModel, repoRoot, registry, edges);
+        }
+
+        // get/set/init bodies; `get;` auto accessors have neither and are no-ops.
+        foreach (var accessor in syntax.AccessorList?.Accessors ?? default)
+        {
+            CallEdges.Collect(accessor.Body, propertyId, semanticModel, repoRoot, registry, edges);
+            CallEdges.Collect(accessor.ExpressionBody?.Expression, propertyId, semanticModel, repoRoot, registry, edges);
+        }
     }
 
     public static void CollectForField(
         IFieldSymbol field, string fieldId, Compilation compilation, string repoRoot,
         NodeRegistry registry, List<CodeUnitEdge> edges)
     {
+        // A field's declaring syntax is its own declarator (`b = G()` in
+        // `int a = F(), b = G();`), so the initializer below is just this field's.
         var syntaxRef = field.DeclaringSyntaxReferences.FirstOrDefault();
-        if (syntaxRef?.GetSyntax() is not VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax variableDecl })
+        if (syntaxRef?.GetSyntax() is not VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax variableDecl } declarator)
         {
             return;
         }
 
         var semanticModel = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
         CollectTypeReference(variableDecl.Type, fieldId, semanticModel, repoRoot, registry, edges);
-    }
-
-    private static void CollectCallSites(
-        BaseMethodDeclarationSyntax methodSyntax, string methodId, SemanticModel semanticModel, string repoRoot,
-        NodeRegistry registry, List<CodeUnitEdge> edges)
-    {
-        var walker = new CallSiteWalker();
-        if (methodSyntax.Body is not null) walker.Visit(methodSyntax.Body);
-        if (methodSyntax.ExpressionBody is not null) walker.Visit(methodSyntax.ExpressionBody);
-        if (methodSyntax is ConstructorDeclarationSyntax { Initializer: { } initializer })
-        {
-            // `: base(...)` / `: this(...)` — a real call, but not an
-            // InvocationExpressionSyntax/ObjectCreationExpressionSyntax so the
-            // walker above doesn't see it.
-            walker.CallSites.Add(initializer);
-        }
-
-        foreach (var callSite in walker.CallSites)
-        {
-            var callee = NormalizeCallee(semanticModel.GetSymbolInfo(callSite).Symbol);
-            if (callee is null) continue;
-
-            edges.Add(new CodeUnitEdge(
-                "CALLS",
-                methodId,
-                registry.ResolveTargetId(callee, "Method"),
-                GraphBuilder.RelativizePath(repoRoot, callSite.SyntaxTree.FilePath),
-                callSite.GetLocation().GetLineSpan().StartLinePosition.Line));
-        }
+        CallEdges.Collect(declarator.Initializer?.Value, fieldId, semanticModel, repoRoot, registry, edges);
     }
 
     private static void CollectParameterReferences(
@@ -120,12 +123,5 @@ internal static class CSharpUsageEdges
             registry.ResolveTargetId(namedType, "Type"),
             GraphBuilder.RelativizePath(repoRoot, typeSyntax.SyntaxTree.FilePath),
             typeSyntax.GetLocation().GetLineSpan().StartLinePosition.Line));
-    }
-
-    private static IMethodSymbol? NormalizeCallee(ISymbol? symbol)
-    {
-        if (symbol is not IMethodSymbol method) return null;
-        var target = (IMethodSymbol)(method.ReducedFrom ?? method).OriginalDefinition;
-        return GraphBuilder.LinkableMethodKinds.Contains(target.MethodKind) ? target : null;
     }
 }

@@ -25,15 +25,35 @@ for cost reasons — see `GraphBuilder.cs` remarks).
   `Property`/`Field`/`Event`, with the `id` format, `typeKind`/`namespace`/
   `methodKind`/`returnType`/`type` extras, and `locations` (for partials) all
   matching `parser.md`.
-- **Resolve** (`GraphBuilder.cs`, `CSharpUsageEdges.cs`, `NodeRegistry.cs`,
-  `CallSiteWalker.cs`) — emits all six edge types:
+- **Resolve** (`GraphBuilder.cs`, `CallEdges.cs`, `CSharpUsageEdges.cs`,
+  `VisualBasicUsageEdges.cs`, `NodeRegistry.cs`) — emits all six edge types:
   - `CONTAINS`/`INHERITS`/`IMPLEMENTS`/`OVERRIDES` — computed directly off
     each symbol (`ContainingType`, `BaseType`, `Interfaces`,
     `OverriddenMethod`). Works for both C# and VB.NET, since it's
     symbol-only.
-  - `CALLS`/`REFERENCES` — need usage-site syntax (invocation/object-creation
-    expressions; parameter/return/field/property type-mention syntax) and
-    are **C#-only** right now (see Gaps below).
+  - `IMPLEMENTS` also exists at member level: method/property/event → the
+    interface member it implements, via
+    `FindImplementationForInterfaceMember`. That covers implicit and explicit
+    implementations, VB `Implements` clauses with a different name, and
+    implementations inherited from a base class that doesn't itself
+    implement the interface.
+  - `CALLS` — `CallEdges` (shared by both languages) walks the bound
+    `IOperation` tree (`IInvocationOperation`/`IObjectCreationOperation`)
+    instead of syntax. That handles VB's ambiguous call syntax (`obj.Speak`
+    without parentheses is a call; `x(0)` might be an array index) and C#
+    forms like target-typed `new()` without listing them one by one. The
+    per-language classes only point it at the syntax that holds code:
+    method bodies, property getters/setters/expression bodies, and
+    property/field initializers. Calls in accessors and initializers are
+    attributed to the property/field node, so a CALLS edge can start at a
+    Property or Field, not only a Method.
+  - `REFERENCES` — per language: C# reads parameter/return/property/field
+    `TypeSyntax`; VB reads `As` clauses (`As Foo` / `As New Foo()`).
+  - Late-bound VB calls (`Option Strict Off` on `Object`) and C# `dynamic`
+    have no symbol and produce no edge.
+  - Verified against `fixtures/CsFixture` and `fixtures/VbFixture`, plus a
+    before/after diff on eShopOnWeb: no existing edge was lost; 79 CALLS
+    and 69 member IMPLEMENTS edges were added.
   - `NodeRegistry` lazily creates external stub nodes (`external: true`, no
     location) the first time an edge targets a BCL/NuGet symbol with no
     source in the solution, per `parser.md`.
@@ -99,25 +119,37 @@ RepoDNA) after both runs.
 
 ## MCP server (`src/RepoDNA.McpServer`)
 
-Not built by me in this conversation — found already in progress
-(`Tools/GraphTools.cs`) partway through this work. Noting it here for a
-complete picture: it implements the v2 tool set from `DESIGN.md` —
-`search_symbol`, `find_callers`, `find_implementations`,
-`get_type_hierarchy` — as bounded, parameterized Cypher queries (no
-arbitrary Cypher accepted from the caller), using the shared `Neo4jConnection`
-and hosted over stdio via the `ModelContextProtocol` SDK. Current state and
-test coverage of this piece haven't been verified as part of this session's
-work.
+Implements the v2 tool set from `DESIGN.md` — `search_symbol`,
+`find_callers`, `find_implementations`, `get_type_hierarchy` — as bounded,
+parameterized Cypher queries (no arbitrary Cypher accepted from the caller),
+using the shared `Neo4jConnection` and hosted over stdio via the
+`ModelContextProtocol` SDK.
+
+- `find_callers` can return Property/Field callers (calls in accessors and
+  initializers), with `callerKind` saying which.
+- `find_implementations` takes an interface *or* an interface member id; for
+  a member it returns the implementing members.
+- `get_type_hierarchy` lists only a type's *direct* interfaces — ones
+  inherited from a base class aren't included.
+- Line numbers: the graph stores them 0-based (Roslyn); the tools return
+  them 1-based, per `parser.md`.
+
+Verified end to end against a live Neo4j holding both fixtures and
+eShopOnWeb: every tool called over stdio returned the expected answer for
+each fixture case (property callers, VB calls without parentheses,
+inherited and renamed interface implementations, result capping).
 
 ## What's missing
 
-- **VB.NET CALLS/REFERENCES edges.** Structural edges work for VB; usage-site
-  edges don't yet — `CSharpUsageEdges` has no VB counterpart. This repo has
-  no VB source to test against, so it wasn't built blind.
-- **CALLS edge cases dropped by design, not oversight:** calls to local
-  functions, lambdas/delegate invocations, and (for now) calls inside
-  property/event accessor bodies or field initializers aren't captured —
-  there's no Method node for those contexts to attribute the call to.
+Per-language support tables live in `SUPPORT.md`; this list is the detail.
+
+- **Event wiring isn't an edge** (either language): `RaiseEvent`,
+  `AddHandler`/`+=`, and VB `Handles` clauses produce no CALLS edges.
+- **CALLS edge cases dropped by design, not oversight:** calls *to* local
+  functions, lambdas and delegate `Invoke` — there's no node to point at.
+  Calls *inside* them count toward the enclosing member.
+- **Event accessors and event initializers:** calls inside custom
+  `add`/`remove` (VB `Custom Event`) bodies aren't captured yet.
 - **REFERENCES scope:** only fires when the referenced type is an
   `INamedTypeSymbol` — arrays, generic type parameters, and `void` are
   skipped, and generic type *arguments* aren't walked into separately
@@ -127,8 +159,6 @@ work.
 - **Incremental re-indexing** — v1 is full re-index every run via `MERGE`
   (explicitly deferred in `parser.md`). A node/edge that no longer exists in
   source after a re-index is never deleted from the graph.
-- **v2 MCP tool set** — appears to be in progress outside this session (see
-  above); not something this work built or verified.
 - **v3 (source retrieval + semantic search)** — `get_source`, summaries,
   embeddings — not started; deliberately deferred per `DESIGN.md` phasing.
 - **T-SQL indexer** (`DESIGN.md` future-work section) — not started.
@@ -147,12 +177,24 @@ work.
 
 ```bash
 # Neo4j (Community Edition, matches DESIGN.md)
-docker run -d --name repodna-neo4j -p 7474:7474 -p 7687:7687 \
+docker run -d --name repodna-neo4j-dev -p 7474:7474 -p 7687:7687 \
   -e NEO4J_AUTH=neo4j/changeme123 neo4j:5-community
 
 export REPODNA_NEO4J_URI=bolt://localhost:7687
 export REPODNA_NEO4J_USER=neo4j
 export REPODNA_NEO4J_PASSWORD=changeme123
 
+dotnet restore <path-to-solution>.sln   # unresolved packages are fatal, see below
 dotnet run --project src/RepoDNA.Indexer -- <path-to-solution>.sln
+
+# No Neo4j needed: print every edge (and any that point at a missing node,
+# which the writer would silently drop) without writing anything.
+dotnet run --project src/RepoDNA.Indexer -- --dry-run fixtures/VbFixture/VbFixture.sln
 ```
+
+Compile errors in the solution's source files stop the indexer before it
+writes anything (exit code 2), because unresolved symbols mean a silently
+wrong graph — usually it's unrestored packages. `--allow-errors` indexes
+anyway. Errors outside source files are reported but don't count: every VB
+project hits some in the built-in `My` template under MSBuildWorkspace,
+though `dotnet build` is fine.

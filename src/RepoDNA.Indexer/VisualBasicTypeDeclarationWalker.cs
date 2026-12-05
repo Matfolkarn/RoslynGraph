@@ -24,6 +24,14 @@ internal sealed class VisualBasicTypeDeclarationWalker : VisualBasicSyntaxWalker
         base.VisitStructureBlock(node);
     }
 
+    // VB Modules are static classes (TypeKind.Module) — home of extension methods,
+    // so missing them drops every edge that targets one.
+    public override void VisitModuleBlock(ModuleBlockSyntax node)
+    {
+        TypeDeclarations.Add(node);
+        base.VisitModuleBlock(node);
+    }
+
     public override void VisitInterfaceBlock(InterfaceBlockSyntax node)
     {
         TypeDeclarations.Add(node);
