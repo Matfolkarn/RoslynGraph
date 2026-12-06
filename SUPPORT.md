@@ -1,4 +1,4 @@
-# repoDNA — Feature Support Matrix
+# RoslynGraph — Feature Support Matrix
 
 What the indexer handles today, per language. `STATUS.md` covers how things
 are built; this file is the quick "does it handle X?" lookup.
@@ -115,5 +115,5 @@ full nodes, never stubs.
 
 **Restore before indexing.** If a package isn't restored, its symbols don't
 resolve. Calls into it disappear, and type references become fake stubs with
-no namespace. On RepoDNA's own solution, restoring one project's packages took
+no namespace. On RoslynGraph's own solution, restoring one project's packages took
 `CALLS` from 296 to 349.

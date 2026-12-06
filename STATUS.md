@@ -1,10 +1,10 @@
-# repoDNA — Implementation Status
+# RoslynGraph — Implementation Status
 
 What's actually built vs. what `DESIGN.md`/`parser.md` describe, as of this
 writing. `DESIGN.md` is the why, `parser.md` is the target spec, this file is
 the current state of the build.
 
-## Indexer (`src/RepoDNA.Indexer`)
+## Indexer (`src/RoslynGraph.Indexer`)
 
 Implements all four pipeline stages from `parser.md` in a single pass per
 document (Walk and Resolve share one syntax-tree traversal rather than two,
@@ -79,7 +79,7 @@ for cost reasons — see `GraphBuilder.cs` remarks).
   the location is part of the merge key rather than just a property set
   after the fact.
 
-Verified by indexing `RepoDNA.sln` against itself and, later, against
+Verified by indexing `RoslynGraph.sln` against itself and, later, against
 `eShopOnWeb` (a sibling-directory checkout of the real
 [ardalis/eShopOnWeb](https://github.com/dotnet-architecture/eShopOnWeb)
 sample — 10 projects, ~1750 in-solution nodes) — spot-checked both via
@@ -87,8 +87,8 @@ Neo4j's HTTP query endpoint (no `cypher-shell` available in this
 environment). CALLS/INHERITS/IMPLEMENTS/OVERRIDES/REFERENCES all came back
 correct, including external stubs for BCL calls.
 
-Testing against eShopOnWeb (a real, much larger codebase than RepoDNA's own)
-surfaced two bugs RepoDNA's self-indexing never exercised, both now fixed:
+Testing against eShopOnWeb (a real, much larger codebase than RoslynGraph's own)
+surfaced two bugs RoslynGraph's self-indexing never exercised, both now fixed:
 - **Cross-tree `SemanticModel` mismatch.** `INamedTypeSymbol.GetMembers()`
   returns every member regardless of which file declared it, but the walker
   was reusing whichever document's `SemanticModel` it happened to be on. A
@@ -112,18 +112,18 @@ surfaced two bugs RepoDNA's self-indexing never exercised, both now fixed:
 
 No isolation between codebases exists yet (see the "one shared graph"
 discussion) — indexing eShopOnWeb merged its ~1750 nodes into the same
-`neo4j` database RepoDNA's own ~230 nodes already live in, confirmed via
+`neo4j` database RoslynGraph's own ~230 nodes already live in, confirmed via
 `MATCH (n:CodeUnit:Project)` returning all 13 projects (10 eShopOnWeb + 3
-RepoDNA) after both runs.
+RoslynGraph) after both runs.
 
 ## Database (Neo4j)
 
-- **Connection** (`RepoDNA.Shared/Neo4jConnection.cs`) — reads
-  `REPODNA_NEO4J_URI` / `REPODNA_NEO4J_USER` / `REPODNA_NEO4J_PASSWORD`.
+- **Connection** (`RoslynGraph.Shared/Neo4jConnection.cs`) — reads
+  `ROSLYNGRAPH_NEO4J_URI` / `ROSLYNGRAPH_NEO4J_USER` / `ROSLYNGRAPH_NEO4J_PASSWORD`.
   URI and user default to `bolt://localhost:7687` and `neo4j`; the password
   has no default, and both programs exit with a clear message if it's unset.
   Shared between Indexer and MCP server per `DESIGN.md`.
-- **Schema bootstrap** (`RepoDNA.Shared/Neo4jSchema.cs`) — runs
+- **Schema bootstrap** (`RoslynGraph.Shared/Neo4jSchema.cs`) — runs
   idempotently (`IF NOT EXISTS`) on every Indexer startup, before any writes:
   - `CREATE CONSTRAINT` uniqueness on `CodeUnit.id` (also backs `MERGE`
     performance — without it every `MERGE` degrades to a full label scan).
@@ -132,7 +132,7 @@ RepoDNA) after both runs.
 - No manual DB setup step exists or is needed — schema bootstrap runs as
   part of the Indexer's own startup, every time.
 
-## MCP server (`src/RepoDNA.McpServer`)
+## MCP server (`src/RoslynGraph.McpServer`)
 
 Implements the v2 tool set from `DESIGN.md` — `search_symbol`,
 `find_callers`, `find_implementations`, `get_type_hierarchy` — as bounded,
@@ -195,20 +195,20 @@ Per-language support tables live in `SUPPORT.md`; this list is the detail.
 ```bash
 # Neo4j (Community Edition, matches DESIGN.md). Pick your own password, and
 # keep the ports on 127.0.0.1 so the database isn't reachable from your network.
-export REPODNA_NEO4J_PASSWORD='<your-password>'
-docker run -d --name repodna-neo4j -p 127.0.0.1:7474:7474 -p 127.0.0.1:7687:7687 \
-  -e NEO4J_AUTH="neo4j/$REPODNA_NEO4J_PASSWORD" neo4j:5-community
+export ROSLYNGRAPH_NEO4J_PASSWORD='<your-password>'
+docker run -d --name roslyngraph-neo4j -p 127.0.0.1:7474:7474 -p 127.0.0.1:7687:7687 \
+  -e NEO4J_AUTH="neo4j/$ROSLYNGRAPH_NEO4J_PASSWORD" neo4j:5-community
 
 # Optional — these are the defaults:
-export REPODNA_NEO4J_URI=bolt://localhost:7687
-export REPODNA_NEO4J_USER=neo4j
+export ROSLYNGRAPH_NEO4J_URI=bolt://localhost:7687
+export ROSLYNGRAPH_NEO4J_USER=neo4j
 
 dotnet restore <path-to-solution>.sln   # unresolved packages are fatal, see below
-dotnet run --project src/RepoDNA.Indexer -- <path-to-solution>.sln
+dotnet run --project src/RoslynGraph.Indexer -- <path-to-solution>.sln
 
 # No Neo4j needed: print every edge (and any that point at a missing node,
 # which the writer would silently drop) without writing anything.
-dotnet run --project src/RepoDNA.Indexer -- --dry-run fixtures/VbFixture/VbFixture.sln
+dotnet run --project src/RoslynGraph.Indexer -- --dry-run fixtures/VbFixture/VbFixture.sln
 ```
 
 Compile errors in the solution's source files stop the indexer before it

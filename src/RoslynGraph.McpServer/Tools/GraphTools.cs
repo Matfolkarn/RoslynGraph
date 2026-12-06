@@ -2,7 +2,7 @@ using System.ComponentModel;
 using ModelContextProtocol.Server;
 using Neo4j.Driver;
 
-namespace RepoDNA.McpServer.Tools;
+namespace RoslynGraph.McpServer.Tools;
 
 /// <summary>
 /// Thin, read-only query tools over the `:CodeUnit` graph described in

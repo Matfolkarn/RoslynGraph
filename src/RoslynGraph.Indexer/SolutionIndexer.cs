@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
 using Neo4j.Driver;
 
-namespace RepoDNA.Indexer;
+namespace RoslynGraph.Indexer;
 
 /// <summary>
 /// Deliberately kept out of Program.cs: MSBuildLocator.RegisterDefaults() must run

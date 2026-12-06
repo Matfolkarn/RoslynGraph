@@ -1,8 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.VisualBasic.Syntax;
-using RepoDNA.Shared;
+using RoslynGraph.Shared;
 
-namespace RepoDNA.Indexer;
+namespace RoslynGraph.Indexer;
 
 /// <summary>
 /// VB.NET counterpart to <see cref="CSharpUsageEdges"/>: CALLS and REFERENCES edges.

@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis;
-using RepoDNA.Shared;
+using RoslynGraph.Shared;
 
-namespace RepoDNA.Indexer;
+namespace RoslynGraph.Indexer;
 
 /// <summary>
 /// REFERENCES edges for both languages, once the per-language code has resolved a

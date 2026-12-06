@@ -1,8 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
-using RepoDNA.Shared;
+using RoslynGraph.Shared;
 
-namespace RepoDNA.Indexer;
+namespace RoslynGraph.Indexer;
 
 /// <summary>
 /// CALLS edges for both languages. Works on the bound IOperation tree rather than

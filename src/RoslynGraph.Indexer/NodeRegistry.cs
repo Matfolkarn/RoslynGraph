@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis;
-using RepoDNA.Shared;
+using RoslynGraph.Shared;
 
-namespace RepoDNA.Indexer;
+namespace RoslynGraph.Indexer;
 
 /// <summary>
 /// Tracks every emitted node by id and lazily creates external stub nodes (BCL/

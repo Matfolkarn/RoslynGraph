@@ -2,7 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 
-namespace RepoDNA.Shared.Embeddings;
+namespace RoslynGraph.Shared.Embeddings;
 
 /// <summary>
 /// Targets the OpenAI /v1/embeddings wire format — works against the real

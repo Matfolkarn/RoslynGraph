@@ -1,4 +1,4 @@
-# repoDNA — Design Decisions
+# RoslynGraph — Design Decisions
 
 Goal: parse the codebase into a graph representing its structure, and expose
 that graph to an agent via MCP so it can answer questions about the

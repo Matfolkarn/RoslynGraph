@@ -1,9 +1,9 @@
 using Microsoft.CodeAnalysis;
-using RepoDNA.Shared;
+using RoslynGraph.Shared;
 using CS = Microsoft.CodeAnalysis.CSharp.Syntax;
 using VB = Microsoft.CodeAnalysis.VisualBasic.Syntax;
 
-namespace RepoDNA.Indexer;
+namespace RoslynGraph.Indexer;
 
 internal sealed class GraphBuildResult
 {

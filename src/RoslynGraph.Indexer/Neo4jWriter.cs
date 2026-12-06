@@ -1,7 +1,7 @@
 using Neo4j.Driver;
-using RepoDNA.Shared;
+using RoslynGraph.Shared;
 
-namespace RepoDNA.Indexer;
+namespace RoslynGraph.Indexer;
 
 /// <summary>
 /// Write stage from parser.md: MERGE on CodeUnit.id (not CREATE), batched via

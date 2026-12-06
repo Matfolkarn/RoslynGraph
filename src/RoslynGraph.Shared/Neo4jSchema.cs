@@ -1,6 +1,6 @@
 using Neo4j.Driver;
 
-namespace RepoDNA.Shared;
+namespace RoslynGraph.Shared;
 
 /// <summary>
 /// Constraints/indexes backing the `parser.md` node/edge schema. Statements are

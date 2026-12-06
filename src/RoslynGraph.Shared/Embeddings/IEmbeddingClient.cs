@@ -1,4 +1,4 @@
-namespace RepoDNA.Shared.Embeddings;
+namespace RoslynGraph.Shared.Embeddings;
 
 /// <summary>
 /// Abstraction over an embedding model provider, so callers (indexer, MCP

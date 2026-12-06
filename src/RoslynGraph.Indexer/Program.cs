@@ -1,9 +1,9 @@
 using Microsoft.Build.Locator;
 using Neo4j.Driver;
-using RepoDNA.Indexer;
-using RepoDNA.Shared;
+using RoslynGraph.Indexer;
+using RoslynGraph.Shared;
 
-// Usage: RepoDNA.Indexer [--dry-run] [--allow-errors] <path-to.sln>
+// Usage: RoslynGraph.Indexer [--dry-run] [--allow-errors] <path-to.sln>
 //   --dry-run       load/walk/resolve and print every edge, but never touch Neo4j
 //                   (for checking indexer output, e.g. against fixtures/, without a database)
 //   --allow-errors  index even if the solution has compile errors (graph may be incomplete)
@@ -49,7 +49,7 @@ Console.WriteLine("Neo4j schema ensured (constraints/indexes).");
 
 if (positional.Length == 0)
 {
-    Console.WriteLine("No solution path given (usage: dotnet run --project src/RepoDNA.Indexer -- [--dry-run] [--allow-errors] <path-to.sln>). Skipping load/walk.");
+    Console.WriteLine("No solution path given (usage: dotnet run --project src/RoslynGraph.Indexer -- [--dry-run] [--allow-errors] <path-to.sln>). Skipping load/walk.");
     return 0;
 }
 

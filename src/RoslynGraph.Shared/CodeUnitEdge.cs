@@ -1,4 +1,4 @@
-namespace RepoDNA.Shared;
+namespace RoslynGraph.Shared;
 
 /// <summary>
 /// In-memory representation of a graph edge as defined in parser.md. File/StartLine

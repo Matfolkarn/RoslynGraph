@@ -1,4 +1,4 @@
-namespace RepoDNA.Shared;
+namespace RoslynGraph.Shared;
 
 public sealed record CodeLocation(string File, int StartLine, int EndLine);
 

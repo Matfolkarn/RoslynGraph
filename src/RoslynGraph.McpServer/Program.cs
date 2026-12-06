@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Neo4j.Driver;
-using RepoDNA.Shared;
+using RoslynGraph.Shared;
 
 var builder = Host.CreateApplicationBuilder(args);
 
