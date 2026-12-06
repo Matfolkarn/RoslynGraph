@@ -14,7 +14,20 @@ builder.Logging.AddConsole(options =>
     options.LogToStandardErrorThreshold = LogLevel.Trace;
 });
 
-builder.Services.AddSingleton<IDriver>(_ => Neo4jConnection.CreateDriver());
+// Created up front, not lazily in the DI factory: a missing password should stop
+// the server at startup with a clear message, not fail the agent's first tool call.
+IDriver driver;
+try
+{
+    driver = Neo4jConnection.CreateDriver();
+}
+catch (InvalidOperationException e)
+{
+    Console.Error.WriteLine(e.Message);
+    return 1;
+}
+
+builder.Services.AddSingleton(driver);
 
 builder.Services
     .AddMcpServer()
@@ -22,3 +35,4 @@ builder.Services
     .WithToolsFromAssembly();
 
 await builder.Build().RunAsync();
+return 0;

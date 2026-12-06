@@ -1,4 +1,5 @@
 using Microsoft.Build.Locator;
+using Neo4j.Driver;
 using RepoDNA.Indexer;
 using RepoDNA.Shared;
 
@@ -31,7 +32,18 @@ if (dryRun)
     return await SolutionIndexer.RunAsync(driver: null, positional[0], allowErrors);
 }
 
-await using var driver = Neo4jConnection.CreateDriver();
+IDriver driverOrNull;
+try
+{
+    driverOrNull = Neo4jConnection.CreateDriver();
+}
+catch (InvalidOperationException e)
+{
+    Console.Error.WriteLine(e.Message);
+    return 1;
+}
+
+await using var driver = driverOrNull;
 await Neo4jSchema.EnsureAsync(driver);
 Console.WriteLine("Neo4j schema ensured (constraints/indexes).");
 

@@ -119,9 +119,10 @@ RepoDNA) after both runs.
 ## Database (Neo4j)
 
 - **Connection** (`RepoDNA.Shared/Neo4jConnection.cs`) — reads
-  `REPODNA_NEO4J_URI` / `REPODNA_NEO4J_USER` / `REPODNA_NEO4J_PASSWORD`
-  (defaults: `bolt://localhost:7687`, `neo4j`, `changeme123`). Shared between
-  Indexer and MCP server per `DESIGN.md`.
+  `REPODNA_NEO4J_URI` / `REPODNA_NEO4J_USER` / `REPODNA_NEO4J_PASSWORD`.
+  URI and user default to `bolt://localhost:7687` and `neo4j`; the password
+  has no default, and both programs exit with a clear message if it's unset.
+  Shared between Indexer and MCP server per `DESIGN.md`.
 - **Schema bootstrap** (`RepoDNA.Shared/Neo4jSchema.cs`) — runs
   idempotently (`IF NOT EXISTS`) on every Indexer startup, before any writes:
   - `CREATE CONSTRAINT` uniqueness on `CodeUnit.id` (also backs `MERGE`
@@ -192,13 +193,15 @@ Per-language support tables live in `SUPPORT.md`; this list is the detail.
 ## Running it
 
 ```bash
-# Neo4j (Community Edition, matches DESIGN.md)
-docker run -d --name repodna-neo4j-dev -p 7474:7474 -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/changeme123 neo4j:5-community
+# Neo4j (Community Edition, matches DESIGN.md). Pick your own password, and
+# keep the ports on 127.0.0.1 so the database isn't reachable from your network.
+export REPODNA_NEO4J_PASSWORD='<your-password>'
+docker run -d --name repodna-neo4j -p 127.0.0.1:7474:7474 -p 127.0.0.1:7687:7687 \
+  -e NEO4J_AUTH="neo4j/$REPODNA_NEO4J_PASSWORD" neo4j:5-community
 
+# Optional — these are the defaults:
 export REPODNA_NEO4J_URI=bolt://localhost:7687
 export REPODNA_NEO4J_USER=neo4j
-export REPODNA_NEO4J_PASSWORD=changeme123
 
 dotnet restore <path-to-solution>.sln   # unresolved packages are fatal, see below
 dotnet run --project src/RepoDNA.Indexer -- <path-to-solution>.sln
